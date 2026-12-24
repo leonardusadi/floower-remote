@@ -238,49 +238,72 @@ async function pump(){
   pumping=false;
 }
 const text=dv=>new TextDecoder().decode(dv);
+let connecting=false;
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
 async function connect(){
   if(S.ble){say('Your flower is already connected.');return;}
+  if(connecting){say('Still connecting to your flower.');return;}
   if(!navigator.bluetooth){noBluetooth();return;}
-  try{
-    dev=await navigator.bluetooth.requestDevice({filters:[{services:[U.cmdSvc]},{namePrefix:'Floower'}],optionalServices:[U.cmdSvc,U.cfgSvc,'battery_service','device_information']});
-  }catch(e){if(e.name==='NotFoundError'){say('No flower was chosen.');}else noBluetooth();return;}
-  say('Connecting to your flower.');
-  try{
-    dev.addEventListener('gattserverdisconnected',onGone);
-    const g=await dev.gatt.connect();
-    const cs=await g.getPrimaryService(U.cmdSvc);
-    cmdChar=await cs.getCharacteristic(U.cmd);
-    const st=await cs.getCharacteristic(U.state);
-    st.addEventListener('characteristicvaluechanged',e=>onState(e.target.value));
-    S.ble=true;S.scene=null;S.name=dev.name||'Floower';
-    onState(await st.readValue());
-    try{await st.startNotifications();}catch(e){}
+  if(!dev){
     try{
-      const cf=await g.getPrimaryService(U.cfgSvc);
-      const rd=async u=>(await(await cf.getCharacteristic(u)).readValue());
-      const nm=text(await rd(U.name));if(nm)S.name=nm;
-      S.mol=(await rd(U.mol)).getUint8(0)||100;S.brg=(await rd(U.brg)).getUint8(0)||70;S.spd=(await rd(U.spd)).getUint8(0)||50;
-      const sc=await rd(U.scheme);const list=[];for(let i=0;i+1<sc.byteLength;i+=2)list.push(decHS(sc.getUint16(i)));
-      if(list.length)S.scheme=list;
-    }catch(e){}
-    try{
-      const bs=await g.getPrimaryService('battery_service');
-      const lv=await bs.getCharacteristic('battery_level');
-      lv.addEventListener('characteristicvaluechanged',e=>{S.battery=e.target.value.getUint8(0);render();});
-      S.battery=(await lv.readValue()).getUint8(0);await lv.startNotifications();
-      const ps=await bs.getCharacteristic(0x2a1a);
-      ps.addEventListener('characteristicvaluechanged',e=>{S.charging=e.target.value.getUint8(0)===0x3b;render();});
-      await ps.startNotifications();
-    }catch(e){}
-    try{
-      const di=await g.getPrimaryService('device_information');
-      for(const[k,u]of[['model',0x2a24],['firmware',0x2a26],['hardware',0x2a27]]){try{S.info[k]=text(await(await di.getCharacteristic(u)).readValue());}catch(e){}}
-    }catch(e){}
-    say('Your flower is connected.');
-  }catch(e){S.ble=false;cmdChar=null;say('The flower could not be reached. Please keep it close and try again.');}
+      dev=await navigator.bluetooth.requestDevice({filters:[{services:[U.cmdSvc]},{namePrefix:'Floower'}],optionalServices:[U.cmdSvc,U.cfgSvc,'battery_service','device_information']});
+    }catch(e){if(e.name==='NotFoundError'){say('No flower was chosen.');}else noBluetooth();return;}
+  }
+  connecting=true;say('Connecting to your flower.');
+  let err=null;
+  // the flower sometimes needs a moment after the last connection ended, so try a few times
+  for(let n=0;n<3&&!S.ble;n++){
+    try{await linkUp();}
+    catch(e){err=e;try{dev.gatt.disconnect();}catch(x){}cmdChar=null;await wait(900);}
+  }
+  connecting=false;
+  if(S.ble)say('Your flower is connected.');
+  else{
+    dev=null; // the next tap on Connect searches for the flower again
+    say(`The flower could not be reached. Please touch its leaf to wake it, keep it close and tap Connect again. (${err&&err.name||'Error'}: ${err&&err.message||'no details'})`);
+  }
   render();
 }
-function onGone(){S.ble=false;cmdChar=null;pending.clear();S.battery=null;S.info={};say('The flower is no longer connected. You are back on the demo flower.');render();}
+async function linkUp(){
+  if(!dev.__hooked){dev.addEventListener('gattserverdisconnected',onGone);dev.__hooked=true;}
+  const g=await dev.gatt.connect();
+  const cs=await g.getPrimaryService(U.cmdSvc);
+  cmdChar=await cs.getCharacteristic(U.cmd);
+  const st=await cs.getCharacteristic(U.state);
+  if(!st.__hooked){st.addEventListener('characteristicvaluechanged',e=>onState(e.target.value));st.__hooked=true;}
+  const first=await st.readValue();
+  S.ble=true;S.scene=null;S.name=dev.name||'Floower';
+  onState(first);
+  try{await st.startNotifications();}catch(e){}
+  try{
+    const cf=await g.getPrimaryService(U.cfgSvc);
+    const rd=async u=>(await(await cf.getCharacteristic(u)).readValue());
+    const nm=text(await rd(U.name));if(nm)S.name=nm;
+    S.mol=(await rd(U.mol)).getUint8(0)||100;S.brg=(await rd(U.brg)).getUint8(0)||70;S.spd=(await rd(U.spd)).getUint8(0)||50;
+    const sc=await rd(U.scheme);const list=[];for(let i=0;i+1<sc.byteLength;i+=2)list.push(decHS(sc.getUint16(i)));
+    if(list.length)S.scheme=list;
+  }catch(e){}
+  try{
+    const bs=await g.getPrimaryService('battery_service');
+    const lv=await bs.getCharacteristic('battery_level');
+    lv.addEventListener('characteristicvaluechanged',e=>{S.battery=e.target.value.getUint8(0);render();});
+    S.battery=(await lv.readValue()).getUint8(0);await lv.startNotifications();
+    const ps=await bs.getCharacteristic(0x2a1a);
+    ps.addEventListener('characteristicvaluechanged',e=>{S.charging=e.target.value.getUint8(0)===0x3b;render();});
+    await ps.startNotifications();
+  }catch(e){}
+  try{
+    const di=await g.getPrimaryService('device_information');
+    for(const[k,u]of[['model',0x2a24],['firmware',0x2a26],['hardware',0x2a27]]){try{S.info[k]=text(await(await di.getCharacteristic(u)).readValue());}catch(e){}}
+  }catch(e){}
+}
+function onGone(){
+  const was=S.ble;S.ble=false;cmdChar=null;pending.clear();S.battery=null;S.info={};
+  if(was&&!connecting)say('The flower is no longer connected. You are back on the demo flower.');
+  render();
+}
+// let go of the flower when the page closes or reloads, so it can be found again
+addEventListener('pagehide',()=>{try{dev&&dev.gatt&&dev.gatt.connected&&dev.gatt.disconnect();}catch(e){}});
 function onState(dv){
   if(dv.byteLength<4)return;
   S.level=Math.max(0,Math.min(100,dv.getInt8(0)));
