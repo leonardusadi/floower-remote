@@ -47,6 +47,7 @@ header h1{font-size:1.3rem;flex:1;letter-spacing:.01em}
 <header>
   <button class="key round" id="backTop" aria-label="Go back" hidden><svg class="ic" viewBox="0 0 24 24"><path d="M14 6l-6 6 6 6"/></svg></button>
   <h1 id="pageTitle">Floower</h1>
+  <button class="key round" id="refreshBtn" aria-label="Refresh the app"><svg class="ic" viewBox="0 0 24 24"><path d="M19.500 12a7.500 7.500 0 11-2.200-5.300M19.500 4v4h-4"/></svg></button>
   <button class="key round i" id="infoBtn" aria-label="About this app">i</button>
   <button class="key round" id="gearBtn" aria-label="Settings"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7"/></svg></button>
 </header>
@@ -337,7 +338,7 @@ function render(dragging){
   document.body.classList.toggle('big',S.big);document.body.classList.toggle('easy',S.easy);
   // pages
   $('tab-flower').hidden=S.settings||S.tab!=='flower';$('tab-colours').hidden=S.settings||S.tab!=='colours';$('page-settings').hidden=!S.settings;
-  $('tabs').hidden=S.settings;$('backTop').hidden=!S.settings;$('gearBtn').hidden=S.settings;$('infoBtn').hidden=S.settings;
+  $('tabs').hidden=S.settings;$('backTop').hidden=!S.settings;$('gearBtn').hidden=S.settings;$('refreshBtn').hidden=S.settings;$('infoBtn').hidden=S.settings;
   $('pageTitle').textContent=S.settings?'Settings':S.tab==='colours'?'Colours':S.name;
   document.querySelectorAll('nav .key').forEach(b=>b.dataset.tab===S.tab?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'));
   // link
@@ -367,7 +368,7 @@ function render(dragging){
   $('spdIn').value=S.spd;$('brgIn').value=S.brg;$('molIn').value=S.mol;setSays();
   $('bigIn').checked=S.big;$('easyIn').checked=S.easy;$('discBtn').hidden=!S.ble;
   const a=S.ble?[['Model',S.info.model||'Floower'],['Firmware',S.info.firmware||'Not reported'],['Hardware',S.info.hardware?'Revision '+S.info.hardware:'Not reported'],['Battery',S.battery==null?'Not reported':S.battery+' percent'+(S.charging?', charging':'')]]:[['Model','Demo flower (demo)'],['Battery','Not a real battery']];
-  $('about').innerHTML=a.map(r=>`<dt>${r[0]}</dt><dd>${r[1]}</dd>`).join('');
+  $('about').innerHTML=a.concat([['App version',APP_VERSION]]).map(r=>`<dt>${r[0]}</dt><dd>${r[1]}</dd>`).join('');
 }
 const LINK_IC={demo:'<circle cx="12" cy="12" r="9"/>',connecting:'<circle cx="12" cy="12" r="9" stroke-dasharray="3 4"/>',on:'<circle cx="12" cy="12" r="9"/><path d="M7.500 12.300l3 3 6-6.500"/>',off:'<circle cx="12" cy="12" r="9"/><path d="M8 12h8"/>'};
 function renderLink(){
@@ -402,6 +403,16 @@ function editColour(i){
   $('edDel').onclick=()=>{if(S.scheme.length<2){$('edName').textContent='The flower needs at least one colour, so this one stays.';return;}S.scheme.splice(edI,1);dlg.close();say('The colour is removed here. Save the colours to send them to the flower.');render();};
 }
 
+// ---- refresh: drop the saved copy and load the newest app ----
+const APP_VERSION='4';
+async function refreshApp(){
+  say('Getting the newest version of the app.');
+  try{dev&&dev.gatt&&dev.gatt.connected&&dev.gatt.disconnect();}catch(e){}
+  try{if(self.caches)for(const k of await caches.keys())await caches.delete(k);}catch(e){}
+  try{if(navigator.serviceWorker)for(const r of await navigator.serviceWorker.getRegistrations())await r.unregister();}catch(e){}
+  location.replace(location.pathname+'?v='+Date.now());
+}
+$('refreshBtn').onclick=refreshApp;
 // ---- wiring ----
 $('connectBtn').onclick=connect;
 $('swatches').onclick=e=>{const b=e.target.closest('[data-i]');if(b)setColour(+b.dataset.i);};
